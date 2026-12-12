@@ -3,5 +3,36 @@ __pycache__/
 .venv/
 venv/
 .env
+.env.*
+!.env.example
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.cache/
+.tox/
+.nox/
+dist/
+build/
+.coverage
+htmlcov/
+
+# Logs, archives and credential-like files
+*.log
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+
+# Next.js frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.env*
+!frontend/.env.example
