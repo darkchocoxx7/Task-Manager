@@ -1,0 +1,30 @@
+\set ON_ERROR_STOP on
+
+-- POSTGRES_USER is the bootstrap administrator created by the official image.
+\getenv database_name POSTGRES_DB
+\getenv migration_user POSTGRES_MIGRATION_USER
+\getenv migration_password POSTGRES_MIGRATION_PASSWORD
+\getenv runtime_user POSTGRES_RUNTIME_USER
+\getenv runtime_password POSTGRES_RUNTIME_PASSWORD
+
+CREATE ROLE :"migration_user"
+  LOGIN PASSWORD :'migration_password'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+
+CREATE ROLE :"runtime_user"
+  LOGIN PASSWORD :'runtime_password'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+
+REVOKE ALL ON DATABASE :"database_name" FROM PUBLIC;
+GRANT CONNECT, TEMPORARY ON DATABASE :"database_name" TO :"migration_user";
+GRANT CONNECT ON DATABASE :"database_name" TO :"runtime_user";
+
+CREATE SCHEMA app AUTHORIZATION :"migration_user";
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON SCHEMA app FROM PUBLIC;
+GRANT USAGE ON SCHEMA app TO :"runtime_user";
+
+ALTER DEFAULT PRIVILEGES FOR ROLE :"migration_user" IN SCHEMA app
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO :"runtime_user";
+ALTER DEFAULT PRIVILEGES FOR ROLE :"migration_user" IN SCHEMA app
+  GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO :"runtime_user";

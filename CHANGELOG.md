@@ -1,5 +1,24 @@
 # Changelog
 
+## Version 3.0.0 - PostgreSQL persistence and workspace migration
+
+- Added PostgreSQL 17 Docker Compose infrastructure with localhost-only
+  binding, persistent storage, health checks, and separated bootstrap,
+  migration, runtime, and test roles.
+- Added SQLAlchemy 2.x typed models, Alembic migrations, schema constraints,
+  indexes, cascade relationships, and transaction-safe workspace ordering.
+- Added validated `/api/v1` project and task CRUD APIs, structured errors,
+  derived progress and project names, pagination, and atomic workspace import.
+- Added a dedicated PostgreSQL backend test database and automated API,
+  integrity, transaction, security, and concurrency coverage.
+- Connected the Next.js workspace to the API with typed Fetch contracts,
+  bounded pagination loading, server-confirmed mutations, and failure states.
+- Added explicit V2 LocalStorage migration with preview, conflict-safe import,
+  verified database readback, fingerprinted completion markers, and backup
+  preservation.
+- Deferred large-payload optimization and scalability benchmarking; the
+  unauthenticated application remains local-development-only pending Version 4.
+
 ## Step 8.1B hardening
 
 - Added runtime validation and normalization for local workspace records,

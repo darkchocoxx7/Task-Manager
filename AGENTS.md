@@ -3,13 +3,14 @@
 ## Project architecture
 
 - `app/` contains the FastAPI backend. Keep backend business logic small and
-  explicit; the only current API is `GET /health`.
+  explicit; health, project/task, and workspace import APIs are under review
+  for the current Version 3 release.
 - `frontend/src/app/` contains Next.js routes and the shared workspace layout.
 - `frontend/src/components/` contains reusable UI primitives, shell, modal,
   form controls, and notifications.
 - `frontend/src/features/workspace/` is the shared domain layer for project and
-  task types, mock data, derived metrics, repository mutations, localStorage,
-  and React context.
+  task types, API contracts, derived metrics, repository mutations, the
+  explicit legacy LocalStorage migration workflow, and React context.
 - `frontend/src/features/dashboard/`, `projects/`, `health/`, and `auth/`
   contain feature-specific presentation and logic.
 - `frontend/src/lib/` contains cross-feature utilities such as the typed Fetch
@@ -59,8 +60,10 @@ visual or end-to-end check that was not performed.
   secrets in localStorage or `NEXT_PUBLIC_*` variables.
 - Keep demo localStorage data separate from future server persistence; never
   upload local demo data automatically.
-- Do not add PostgreSQL, authentication, authorization, project/task backend
-  APIs, or production deployment work before the roadmap step requests them.
+- Do not add authentication, authorization, user accounts, or production
+  deployment work before the Version 4 roadmap step requests them.
+- The Version 3 API is unauthenticated and local-development-only. Do not
+  expose it publicly or claim user isolation.
 - Preserve explicit CORS origins and avoid wildcard or unnecessary credentialed
   cross-origin requests.
 - Do not commit, push, tag, reset, or rewrite Git history without explicit
