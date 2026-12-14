@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { useToast } from "@/components/toast-provider";
 import { BackendStatusIndicator } from "@/features/health/components/backend-status-indicator";
+import { WorkspaceRefreshNotice } from "@/features/dashboard/components/dashboard-states";
+import { WorkspaceMigrationPrompt } from "@/features/workspace/components/workspace-migration-prompt";
 import { useWorkspace } from "@/features/workspace/workspace-context";
-import type { WorkspaceStorageState } from "@/features/workspace/workspace-repository";
 
 type IconName = "grid" | "folder" | "menu" | "close";
 
@@ -72,24 +72,28 @@ function Sidebar({
   mobile = false,
   closeButtonRef,
   onClose,
-  onReset,
-  canReset,
-  storageState,
-  storageWarning,
+  onRetry,
+  canRetry,
+  loadState,
+  loadError,
+  hasLegacyData,
+  onReviewMigration,
 }: {
   mobile?: boolean;
   closeButtonRef?: React.RefObject<HTMLButtonElement | null>;
   onClose?: () => void;
-  onReset: () => void;
-  canReset: boolean;
-  storageState: WorkspaceStorageState | "pending";
-  storageWarning: string;
+  onRetry: () => void;
+  canRetry: boolean;
+  loadState: "loading" | "ready" | "error";
+  loadError: string;
+  hasLegacyData: boolean;
+  onReviewMigration: () => void;
 }) {
-  const persistenceMessage = storageState === "pending"
-    ? "Checking browser storage…"
-    : storageState === "available"
-      ? "Changes are saved in this browser."
-      : "Changes are session-only and may not survive refresh.";
+  const persistenceMessage = loadState === "loading"
+    ? "Loading the database workspace…"
+    : loadState === "ready"
+      ? "Changes are saved in PostgreSQL."
+      : "The database workspace could not be loaded.";
 
   return (
     <aside className={`${mobile ? "flex" : "hidden lg:flex"} w-72 shrink-0 flex-col border-r border-slate-200/80 bg-white/80 p-5 backdrop-blur-xl`} aria-label={mobile ? "Mobile navigation" : "Sidebar navigation"}>
@@ -109,12 +113,13 @@ function Sidebar({
       <Navigation onNavigate={onClose} />
 
       <div className="mt-auto rounded-2xl border border-slate-200 bg-slate-50 p-4">
-        <p className="text-xs font-semibold text-slate-700">Local demo data</p>
+        <p className="text-xs font-semibold text-slate-700">Database workspace</p>
         <p className="mt-1 text-xs leading-5 text-slate-500">{persistenceMessage}</p>
-        {storageWarning && <p className="mt-2 text-xs leading-5 text-amber-800" role="status">{storageWarning}</p>}
-        <button type="button" onClick={onReset} disabled={!canReset} className="mt-3 text-left text-xs font-semibold text-brand-700 hover:text-brand-900 disabled:cursor-wait disabled:text-slate-400">
-          {canReset ? "Reset demo data" : "Loading demo data…"}
+        {loadError && <p className="mt-2 text-xs leading-5 text-amber-800" role="status">{loadError}</p>}
+        <button type="button" onClick={onRetry} disabled={!canRetry} className="mt-3 text-left text-xs font-semibold text-brand-700 hover:text-brand-900 disabled:cursor-wait disabled:text-slate-400">
+          {canRetry ? "Retry workspace load" : "Loading workspace…"}
         </button>
+        {hasLegacyData && <button type="button" onClick={onReviewMigration} className="mt-2 block text-left text-xs font-semibold text-slate-600 underline underline-offset-2 hover:text-slate-900">Review legacy migration</button>}
       </div>
     </aside>
   );
@@ -125,8 +130,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
   const wasMobileOpenRef = useRef(false);
-  const { resetDemoData, isHydrated, storageState, storageWarning } = useWorkspace();
-  const { notify } = useToast();
+  const { retry, loadState, loadError, refreshError, isRefreshing, migration } = useWorkspace();
   const pathname = usePathname();
   const title = pathname.startsWith("/projects/") ? "Project" : pathname === "/projects" ? "Projects" : "Dashboard";
 
@@ -143,22 +147,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setMobileOpen(false);
   }
 
-  function handleReset() {
-    if (!isHydrated) return;
-
-    if (window.confirm("Reset all local demo projects and tasks to the starting data?")) {
-      resetDemoData();
-      notify("Demo data was reset to the starting workspace.");
-    }
-  }
-
   return (
     <div className="flex min-h-screen bg-background text-slate-900">
       <Sidebar
-        onReset={handleReset}
-        canReset={isHydrated}
-        storageState={storageState}
-        storageWarning={storageWarning}
+        onRetry={retry}
+        canRetry={loadState !== "loading"}
+        loadState={loadState}
+        loadError={loadError}
+        hasLegacyData={migration.hasLegacyData}
+        onReviewMigration={migration.open}
       />
 
       {mobileOpen && <div className="fixed inset-0 z-40 bg-slate-950/20 backdrop-blur-sm lg:hidden" onClick={closeMobileNavigation} aria-hidden="true" />}
@@ -172,10 +169,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           mobile
           closeButtonRef={mobileCloseButtonRef}
           onClose={closeMobileNavigation}
-          onReset={handleReset}
-          canReset={isHydrated}
-          storageState={storageState}
-          storageWarning={storageWarning}
+          onRetry={retry}
+          canRetry={loadState !== "loading"}
+          loadState={loadState}
+          loadError={loadError}
+          hasLegacyData={migration.hasLegacyData}
+          onReviewMigration={migration.open}
         />
       </div>
 
@@ -207,7 +206,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="flex-1 px-5 py-8 sm:px-8 sm:py-10">
-          {storageWarning && <div className="mx-auto mb-6 max-w-7xl rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-5 text-amber-800" role="status" aria-live="polite">{storageWarning}</div>}
+          <WorkspaceMigrationPrompt />
+          {refreshError && <WorkspaceRefreshNotice message={isRefreshing ? "Refreshing the database workspace…" : refreshError} onRetry={retry} />}
           {children}
         </main>
       </div>

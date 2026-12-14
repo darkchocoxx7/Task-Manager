@@ -67,3 +67,36 @@ test("classifies malformed JSON as INVALID_RESPONSE", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("parses structured validation errors and sends JSON mutations", async () => {
+  let request: Request | undefined;
+  globalThis.fetch = async (input, init) => {
+    request = new Request(String(input), init);
+    return {
+      ok: false,
+      status: 422,
+      json: async () => ({ detail: { code: "VALIDATION_ERROR", message: "Request validation failed.", fields: [{ field: "name", code: "too_short", message: "Name is too short." }] } }),
+    } as unknown as Response;
+  };
+
+  try {
+    await assert.rejects(
+      apiClient.post("/api/v1/projects", { name: "x" }, (body) => body),
+      (error: unknown) => error instanceof ApiError && error.code === "VALIDATION_ERROR" && error.backendCode === "VALIDATION_ERROR" && error.fields?.[0]?.field === "name",
+    );
+    assert.equal(request?.method, "POST");
+    assert.equal(request?.headers.get("content-type"), "application/json");
+    assert.deepEqual(await request?.json(), { name: "x" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("accepts empty 204 deletion responses", async () => {
+  globalThis.fetch = async () => ({ ok: true, status: 204 } as unknown as Response);
+  try {
+    await apiClient.delete("/api/v1/projects/project-1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

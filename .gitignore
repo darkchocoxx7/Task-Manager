@@ -5,6 +5,7 @@ venv/
 .env
 .env.*
 !.env.example
+!.env.test.example
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
@@ -36,3 +37,6 @@ frontend/.next/
 frontend/out/
 frontend/.env*
 !frontend/.env.example
+
+# Local PostgreSQL development data
+postgres-data/

@@ -19,9 +19,9 @@ Open `http://localhost:3000`.
 NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
 ```
 
-This value is only the public FastAPI base URL used by the health check. It is
-not a place for secrets. `.env.local` is ignored by Git; `.env.example` is safe
-to commit.
+This value is the public FastAPI base URL used by the workspace API and health
+check. It is not a place for secrets. `.env.local` is ignored by Git;
+`.env.example` is safe to commit.
 
 ## Available commands
 
@@ -36,13 +36,14 @@ npm start
 
 - `src/app/`: routes and the shared workspace layout
 - `src/components/`: reusable shell, form, modal, button, input, and toast UI
-- `src/features/workspace/`: shared types, mock data, repository, localStorage,
-  and React context
+- `src/features/workspace/`: shared types, API contracts, repository,
+  migration reader, and React context
 - `src/features/projects/`: projects listing and project detail presentation
 - `src/features/dashboard/`: dashboard presentation and loading/empty states
 - `src/features/health/`: typed backend health service and connectivity UI
 - `src/lib/api-client.ts`: centralized native Fetch client
 
-Project and task changes are local demo mutations only. They are persisted in
-the browser and are never sent to the backend. Authentication is not
-implemented; the login page is a UI foundation only.
+Project and task changes are persisted through the FastAPI/PostgreSQL API.
+The legacy `task-manager-v2-demo-workspace` LocalStorage payload is retained
+only for explicit, user-confirmed migration and is never imported automatically.
+Authentication is not implemented; the login page is a UI foundation only.

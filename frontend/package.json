@@ -1,13 +1,13 @@
 {
   "name": "frontend",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test tests/api-client.test.ts tests/workspace-repository.test.ts"
+    "test": "node --experimental-strip-types --test tests/api-client.test.ts tests/workspace-repository.test.ts tests/workspace-api.test.ts tests/workspace-migration.test.ts"
   },
   "dependencies": {
     "next": "16.5.1",

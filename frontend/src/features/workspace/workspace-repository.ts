@@ -1,4 +1,5 @@
 import { deriveWorkspaceData, workspaceMockData } from "./mock-data.ts";
+import { DEMO_STORAGE_KEY as LEGACY_STORAGE_KEY } from "./workspace-migration.ts";
 import { validateAndNormalizeWorkspaceData } from "./workspace-validation.ts";
 import type { Project, ProjectDraft, Task, TaskDraft, WorkspaceData } from "./workspace-types.ts";
 
@@ -53,7 +54,7 @@ const mockWorkspaceRepository: WorkspaceRepository = {
 
 export const workspaceRepository = mockWorkspaceRepository;
 
-export const DEMO_STORAGE_KEY = "task-manager-v2-demo-workspace";
+export const DEMO_STORAGE_KEY = LEGACY_STORAGE_KEY;
 
 export type WorkspaceStorageState = "available" | "unavailable";
 
