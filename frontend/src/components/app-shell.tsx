@@ -3,10 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { BackendStatusIndicator } from "@/features/health/components/backend-status-indicator";
+import { useToast } from "@/components/toast-provider";
 import { WorkspaceRefreshNotice } from "@/features/dashboard/components/dashboard-states";
 import { WorkspaceMigrationPrompt } from "@/features/workspace/components/workspace-migration-prompt";
 import { useWorkspace } from "@/features/workspace/workspace-context";
+import { useAuth } from "@/features/auth/auth-context";
+import { apiErrorMessage } from "@/lib/api-client";
 
 type IconName = "grid" | "folder" | "menu" | "close";
 
@@ -131,6 +135,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
   const wasMobileOpenRef = useRef(false);
   const { retry, loadState, loadError, refreshError, isRefreshing, migration } = useWorkspace();
+  const { user, logout, isLoggingOut } = useAuth();
+  const { notify } = useToast();
+  const router = useRouter();
   const pathname = usePathname();
   const title = pathname.startsWith("/projects/") ? "Project" : pathname === "/projects" ? "Projects" : "Dashboard";
 
@@ -145,6 +152,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   function closeMobileNavigation() {
     setMobileOpen(false);
+  }
+
+  async function handleLogout() {
+    if (isLoggingOut) return;
+    try {
+      await logout();
+      router.replace("/login");
+    } catch (error) {
+      notify(apiErrorMessage(error), "error");
+    }
   }
 
   return (
@@ -200,8 +217,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <BackendStatusIndicator />
-            <span className="hidden text-xs text-slate-400 sm:inline">Not signed in</span>
-            <Link href="/login" className="shrink-0 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50">Log in</Link>
+            <span className="hidden max-w-48 truncate text-xs text-slate-500 sm:inline" title={user?.email}>{user?.email}</span>
+            <button type="button" onClick={() => void handleLogout()} disabled={isLoggingOut} className="shrink-0 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60">{isLoggingOut ? "Signing out..." : "Sign out"}</button>
           </div>
         </header>
 

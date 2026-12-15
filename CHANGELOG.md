@@ -1,5 +1,26 @@
 # Changelog
 
+## Version 4.0.0 - Authentication, authorization, and account isolation
+
+- Added first-party email/password authentication with Argon2id hashing,
+  generic failures, bounded hashing capacity, and development-only
+  registration.
+- Added PostgreSQL-backed opaque-token sessions with digest-only storage,
+  seven-day absolute expiry, 24-hour inactivity expiry, revocation, cleanup,
+  HTTP-only cookies, and session-bound HMAC CSRF protection.
+- Added explicit trusted-origin validation and credentialed local CORS.
+- Added user ownership for projects, inherited task authorization, isolated
+  aggregates, and authenticated workspace import with server-generated IDs.
+- Added staged V3-to-V4 migrations, explicit designated-owner provisioning,
+  backup/recovery runbooks, and fail-closed migration target verification.
+- Added Next.js authentication restoration, protected navigation, logout,
+  account-state isolation, in-memory CSRF handling, and explicit legacy import.
+- Added focused and full backend/frontend verification for authentication,
+  authorization, migration safety, stale-request isolation, and API transport.
+- Kept the release local-development-only; email verification, recovery, MFA,
+  OAuth, RBAC, teams, account deletion, distributed rate limiting, and
+  PostgreSQL row-level security remain deferred.
+
 ## Version 3.0.0 - PostgreSQL persistence and workspace migration
 
 - Added PostgreSQL 17 Docker Compose infrastructure with localhost-only

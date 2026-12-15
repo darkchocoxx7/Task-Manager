@@ -20,9 +20,9 @@ export default function LoginPage() {
             <p className="mt-3 text-sm leading-6 text-slate-500">Keep your work moving with a focused place for what matters next.</p>
           </div>
           <LoginForm />
-          <p className="mt-6 text-center text-xs leading-5 text-slate-400">Authentication is being prepared for a future milestone. No credentials are sent or stored yet.</p>
+          <p className="mt-6 text-center text-xs leading-5 text-slate-400">Your session is maintained by the secure FastAPI backend. Credentials are never stored in browser storage.</p>
         </div>
-        <p className="mt-6 text-center text-sm text-slate-500">Need to look around? <Link href="/dashboard" className="font-semibold text-brand-700 hover:text-brand-900">Open the preview</Link></p>
+        <p className="mt-6 text-center text-sm text-slate-500">Need an account? <Link href="/register" className="font-semibold text-brand-700 hover:text-brand-900">Create one</Link></p>
       </div>
     </main>
   );

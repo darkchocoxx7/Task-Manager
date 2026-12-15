@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -17,7 +19,7 @@ def calculate_progress(completed_tasks: int, total_tasks: int) -> int:
     return (completed_tasks * 100 * 2 + total_tasks) // (2 * total_tasks)
 
 
-def _project_summary_statement(project_id: str | None = None):
+def _project_summary_statement(project_id: str | None = None, owner_id: UUID | None = None):
     completed_count = func.count(Task.id).filter(Task.status == TaskStatus.COMPLETED.value)
     statement = (
         select(
@@ -30,6 +32,8 @@ def _project_summary_statement(project_id: str | None = None):
     )
     if project_id is not None:
         statement = statement.where(Project.id == project_id)
+    if owner_id is not None:
+        statement = statement.where(Project.owner_id == owner_id)
     return statement
 
 
@@ -46,10 +50,15 @@ def _project_response(project: Project, total_tasks: int, completed_tasks: int) 
     )
 
 
-def list_projects(session: Session, limit: int, offset: int) -> CollectionResponse[ProjectResponse]:
-    total = session.scalar(select(func.count(Project.id))) or 0
+def list_projects(
+    session: Session,
+    owner_id: UUID,
+    limit: int,
+    offset: int,
+) -> CollectionResponse[ProjectResponse]:
+    total = session.scalar(select(func.count(Project.id)).where(Project.owner_id == owner_id)) or 0
     rows = session.execute(
-        _project_summary_statement()
+        _project_summary_statement(owner_id=owner_id)
         .order_by(Project.sort_order, Project.id)
         .limit(limit)
         .offset(offset)
@@ -58,17 +67,18 @@ def list_projects(session: Session, limit: int, offset: int) -> CollectionRespon
     return CollectionResponse[ProjectResponse](items=items, total=int(total), limit=limit, offset=offset)
 
 
-def get_project(session: Session, project_id: str) -> ProjectResponse:
-    row = session.execute(_project_summary_statement(project_id)).one_or_none()
+def get_project(session: Session, project_id: str, owner_id: UUID) -> ProjectResponse:
+    row = session.execute(_project_summary_statement(project_id, owner_id)).one_or_none()
     if row is None:
         raise ResourceNotFoundError("project")
     project, total_tasks, completed_tasks = row
     return _project_response(project, total_tasks, completed_tasks)
 
 
-def create_project(session: Session, payload: ProjectCreate) -> ProjectResponse:
+def create_project(session: Session, payload: ProjectCreate, owner_id: UUID) -> ProjectResponse:
     with session.begin():
         project = Project(
+            owner_id=owner_id,
             name=payload.name,
             description=payload.description,
             status=payload.status.value,
@@ -81,13 +91,22 @@ def create_project(session: Session, payload: ProjectCreate) -> ProjectResponse:
         return _project_response(row[0], row[1], row[2])
 
 
-def update_project(session: Session, project_id: str, payload: ProjectUpdate) -> ProjectResponse:
+def update_project(
+    session: Session,
+    project_id: str,
+    payload: ProjectUpdate,
+    owner_id: UUID,
+) -> ProjectResponse:
     if not payload.model_fields_set:
         raise ApiError(422, "EMPTY_UPDATE", "At least one project field is required.")
 
     with session.begin():
         acquire_order_lock(session, PROJECT_ORDER_LOCK_KEY)
-        project = session.get(Project, project_id)
+        project = session.scalar(
+            select(Project)
+            .where(Project.id == project_id, Project.owner_id == owner_id)
+            .with_for_update()
+        )
         if project is None:
             raise ResourceNotFoundError("project")
 
@@ -100,14 +119,18 @@ def update_project(session: Session, project_id: str, payload: ProjectUpdate) ->
 
         session.flush()
         session.refresh(project)
-        row = session.execute(_project_summary_statement(project.id)).one()
+        row = session.execute(_project_summary_statement(project.id, owner_id)).one()
         return _project_response(row[0], row[1], row[2])
 
 
-def delete_project(session: Session, project_id: str) -> None:
+def delete_project(session: Session, project_id: str, owner_id: UUID) -> None:
     with session.begin():
         acquire_order_lock(session, PROJECT_ORDER_LOCK_KEY)
-        project = session.get(Project, project_id)
+        project = session.scalar(
+            select(Project)
+            .where(Project.id == project_id, Project.owner_id == owner_id)
+            .with_for_update()
+        )
         if project is None:
             raise ResourceNotFoundError("project")
         session.delete(project)

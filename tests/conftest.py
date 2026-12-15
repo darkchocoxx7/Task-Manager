@@ -7,6 +7,7 @@ from collections.abc import Generator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,16 +19,30 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
+
+os.environ.setdefault("ENVIRONMENT", "development")
+os.environ.setdefault("ALLOW_DEVELOPMENT_REGISTRATION", "true")
+os.environ.setdefault("SESSION_COOKIE_SECURE", "false")
+os.environ.setdefault("CSRF_SECRET", "phase5-isolated-test-secret-material-0123456789")
+os.environ.setdefault(
+    "TRUSTED_FRONTEND_ORIGINS",
+    '["http://localhost:3000", "http://127.0.0.1:3000"]',
+)
+
 from app.core.config import get_settings
 from app.db.session import get_db_session
+from app.models import User
 from app.main import app
+from app.services import auth as auth_service
 
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_DATABASE = "task_manager_test"
 EXPECTED_MIGRATION_ROLE = "task_manager_test_migration"
 EXPECTED_RUNTIME_ROLE = "task_manager_test_runtime"
-EXPECTED_REVISION = "5e5a51b25895"
+EXPECTED_REVISION = "a0b3c4d5e6f7"
+TEST_ORIGIN = "http://localhost:3000"
+TEST_PASSWORD = "a synthetic phase five password"
 
 
 class TestEnvironment(BaseSettings):
@@ -118,6 +133,23 @@ def _run_alembic_with_test_url(settings: TestEnvironment) -> None:
     environment = os.environ.copy()
     environment["DATABASE_MIGRATION_URL"] = settings.test_database_migration_url
     environment["DATABASE_RUNTIME_URL"] = settings.test_database_runtime_url
+    migration_engine = _engine(settings.test_database_migration_url)
+    try:
+        with migration_engine.connect() as connection:
+            has_version_table = connection.execute(
+                text("SELECT to_regclass('app.alembic_version') IS NOT NULL")
+            ).scalar_one()
+            expected_revision = (
+                connection.execute(text("SELECT version_num FROM app.alembic_version")).scalar_one()
+                if has_version_table
+                else "base"
+            )
+    finally:
+        migration_engine.dispose()
+    environment["MIGRATION_EXPECTED_DATABASE"] = EXPECTED_DATABASE
+    environment["MIGRATION_EXPECTED_ROLE"] = EXPECTED_MIGRATION_ROLE
+    environment["MIGRATION_EXPECTED_REVISION"] = expected_revision
+    environment["MIGRATION_TARGET_MODE"] = "isolated_test"
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=ROOT,
@@ -134,6 +166,8 @@ def _cleanup(engine: Engine) -> None:
     with engine.begin() as connection:
         connection.execute(text("DELETE FROM app.tasks"))
         connection.execute(text("DELETE FROM app.projects"))
+        connection.execute(text("DELETE FROM app.sessions"))
+        connection.execute(text("DELETE FROM app.users"))
 
 
 @pytest.fixture(scope="session")
@@ -197,6 +231,7 @@ def session_factory(test_engine: Engine) -> sessionmaker[Session]:
 @pytest.fixture(autouse=True)
 def isolate_test_rows(test_engine: Engine) -> Generator[None, None, None]:
     _cleanup(test_engine)
+    auth_service.get_auth_rate_limiter.cache_clear()
     yield
     _cleanup(test_engine)
 
@@ -216,9 +251,46 @@ def client(session_factory: sessionmaker[Session]) -> Generator[TestClient, None
     app.dependency_overrides[get_db_session] = override_session
     try:
         with TestClient(app, raise_server_exceptions=False) as test_client:
+            email = f"fixture-{uuid4()}@example.com"
+            registration = test_client.post(
+                "/api/v1/auth/register",
+                headers={"Origin": TEST_ORIGIN},
+                json={"email": email, "password": TEST_PASSWORD},
+            )
+            assert registration.status_code == 200, registration.text
+            login = test_client.post(
+                "/api/v1/auth/login",
+                headers={"Origin": TEST_ORIGIN},
+                json={"email": email, "password": TEST_PASSWORD},
+            )
+            assert login.status_code == 200, login.text
+            csrf = test_client.get("/api/v1/auth/csrf")
+            assert csrf.status_code == 200, csrf.text
+            test_client.headers.update(
+                {
+                    "Origin": TEST_ORIGIN,
+                    "X-CSRF-Token": csrf.json()["csrf_token"],
+                }
+            )
             yield test_client
     finally:
         app.dependency_overrides.pop(get_db_session, None)
+
+
+@pytest.fixture
+def test_user_id(session_factory: sessionmaker[Session]):
+    user_id = uuid4()
+    with session_factory() as session:
+        session.add(
+            User(
+                id=user_id,
+                email=f"direct-{user_id}@example.com",
+                email_normalized=f"direct-{user_id}@example.com",
+                password_hash="synthetic-test-hash",
+            )
+        )
+        session.commit()
+    return user_id
 
 
 class ProjectPayload(BaseModel):

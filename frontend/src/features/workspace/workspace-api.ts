@@ -106,7 +106,7 @@ export function parseTaskCollection(value: unknown): ApiCollection<ApiTaskRespon
 }
 
 export function parseWorkspaceImportResponse(value: unknown): WorkspaceImportResponse {
-  if (!isRecord(value) || (value.result !== "imported" && value.result !== "already_imported") || !isNonNegativeInteger(value.project_count) || !isNonNegativeInteger(value.task_count)) {
+  if (!isRecord(value) || value.result !== "imported" || !isNonNegativeInteger(value.project_count) || !isNonNegativeInteger(value.task_count)) {
     throw new ApiError("Backend returned an unexpected import response.", "INVALID_RESPONSE");
   }
   return {

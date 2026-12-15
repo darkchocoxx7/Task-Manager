@@ -1,14 +1,15 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Index, String, Text, func
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 
 if TYPE_CHECKING:
     from app.models.task import Task
+    from app.models.user import User
 
 
 def _task_order():
@@ -30,12 +31,18 @@ class Project(Base):
         ),
         Index("ix_projects_sort_order_id", "sort_order", "id"),
         Index("ix_projects_status_sort_order_id", "status", "sort_order", "id"),
+        Index("ix_projects_owner_sort_order_id", "owner_id", "sort_order", "id"),
     )
 
     id: Mapped[str] = mapped_column(
         String(255),
         primary_key=True,
         default=lambda: str(uuid4()),
+    )
+    owner_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("app.users.id", ondelete="RESTRICT", name="fk_projects_owner_id_users"),
+        nullable=False,
     )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -60,4 +67,9 @@ class Project(Base):
         passive_deletes=True,
         lazy="raise_on_sql",
         order_by=_task_order,
+    )
+    owner: Mapped["User"] = relationship(
+        "User",
+        back_populates="projects",
+        lazy="raise_on_sql",
     )

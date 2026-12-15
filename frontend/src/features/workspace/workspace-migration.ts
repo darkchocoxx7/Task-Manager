@@ -1,8 +1,8 @@
 import type { ProjectStatus, TaskPriority, TaskStatus, WorkspaceData } from "./workspace-types.ts";
 
 export const DEMO_STORAGE_KEY = "task-manager-v2-demo-workspace";
-export const MIGRATION_MARKER_KEY = "task-manager-v3-migration-complete-v1";
-export const MIGRATION_DISMISSED_SESSION_KEY = "task-manager-v3-migration-dismissed-v1";
+export const MIGRATION_MARKER_KEY = "task-manager-v4-migration-complete-v1";
+export const MIGRATION_DISMISSED_SESSION_KEY = "task-manager-v4-migration-dismissed-v1";
 
 export const MAX_IMPORT_PROJECTS = 500;
 export const MAX_IMPORT_TASKS = 5_000;
@@ -58,7 +58,7 @@ export type MigrationMarker = {
 };
 
 export type WorkspaceImportResponse = {
-  result: "imported" | "already_imported";
+  result: "imported";
   project_count: number;
   task_count: number;
 };
@@ -213,29 +213,36 @@ export function readLegacyWorkspaceForMigration(storage: Storage | undefined): L
   return { kind, payload: result.payload, issues: [], projectCount: result.payload.projects.length, taskCount: result.payload.tasks.length, serializedBytes };
 }
 
-export function getMigrationDismissed(storage: Storage | undefined): boolean {
+function accountStorageKey(base: string, accountId?: string): string {
+  return accountId ? `${base}:${accountId}` : base;
+}
+
+export function getMigrationDismissed(storage: Storage | undefined, accountId?: string): boolean {
   if (!storage) return false;
   try {
-    return storage.getItem(MIGRATION_DISMISSED_SESSION_KEY) === "1";
+    return storage.getItem(accountStorageKey(MIGRATION_DISMISSED_SESSION_KEY, accountId)) === "1";
   } catch {
     return false;
   }
 }
 
-export function setMigrationDismissed(storage: Storage | undefined, dismissed: boolean): void {
+export function setMigrationDismissed(storage: Storage | undefined, accountIdOrDismissed: string | boolean | undefined, dismissedArgument?: boolean): void {
   if (!storage) return;
+  const accountId = typeof accountIdOrDismissed === "string" ? accountIdOrDismissed : undefined;
+  const dismissed = typeof accountIdOrDismissed === "boolean" ? accountIdOrDismissed : Boolean(dismissedArgument);
+  const key = accountStorageKey(MIGRATION_DISMISSED_SESSION_KEY, accountId);
   try {
-    if (dismissed) storage.setItem(MIGRATION_DISMISSED_SESSION_KEY, "1");
-    else storage.removeItem(MIGRATION_DISMISSED_SESSION_KEY);
+    if (dismissed) storage.setItem(key, "1");
+    else storage.removeItem(key);
   } catch {
     // A dismissed prompt is only a convenience; storage failure must not affect the legacy payload.
   }
 }
 
-export function readMigrationMarker(storage: Storage | undefined): MigrationMarker | null {
+export function readMigrationMarker(storage: Storage | undefined, accountId?: string): MigrationMarker | null {
   if (!storage) return null;
   try {
-    const raw = storage.getItem(MIGRATION_MARKER_KEY);
+    const raw = storage.getItem(accountStorageKey(MIGRATION_MARKER_KEY, accountId));
     if (!raw) return null;
     const value: unknown = JSON.parse(raw);
     if (!isRecord(value) || value.version !== 1 || typeof value.fingerprint !== "string" || typeof value.verifiedAt !== "string") return null;
@@ -245,10 +252,12 @@ export function readMigrationMarker(storage: Storage | undefined): MigrationMark
   }
 }
 
-export function writeMigrationMarker(storage: Storage | undefined, fingerprint: string): { ok: boolean; warning?: string } {
+export function writeMigrationMarker(storage: Storage | undefined, accountIdOrFingerprint: string, fingerprintArgument?: string): { ok: boolean; warning?: string } {
   if (!storage) return { ok: false, warning: "The migration was verified, but the browser could not save its completion marker." };
+  const accountId = fingerprintArgument === undefined ? undefined : accountIdOrFingerprint;
+  const fingerprint = fingerprintArgument ?? accountIdOrFingerprint;
   try {
-    storage.setItem(MIGRATION_MARKER_KEY, JSON.stringify({ version: 1, fingerprint, verifiedAt: new Date().toISOString() } satisfies MigrationMarker));
+    storage.setItem(accountStorageKey(MIGRATION_MARKER_KEY, accountId), JSON.stringify({ version: 1, fingerprint, verifiedAt: new Date().toISOString() } satisfies MigrationMarker));
     return { ok: true };
   } catch {
     return { ok: false, warning: "The migration was verified, but the browser could not save its completion marker. The prompt may appear again." };
@@ -287,15 +296,8 @@ export function verifyImportedWorkspace(payload: LegacyWorkspacePayload, respons
     return issues;
   }
 
-  const expectedProjectIds = payload.projects.map((project) => project.id);
-  const actualProjectIds = data.projects.map((project) => project.id);
-  if (JSON.stringify(expectedProjectIds) !== JSON.stringify(actualProjectIds)) issues.push({ code: "project_order_mismatch", message: "Project ordering or identifiers differ after import." });
-
-  const expectedTaskIds = payload.tasks.map((task) => task.id);
-  const actualTaskIds = data.tasks.map((task) => task.id);
-  if (JSON.stringify(expectedTaskIds) !== JSON.stringify(actualTaskIds)) issues.push({ code: "task_order_mismatch", message: "Task ordering or identifiers differ after import." });
-
   const projectById = new Map(payload.projects.map((project) => [project.id, project]));
+  const importedProjectIds = new Map<string, string>();
   const taskCountByProject = new Map<string, number>();
   const completedCountByProject = new Map<string, number>();
   for (const task of payload.tasks) {
@@ -303,24 +305,23 @@ export function verifyImportedWorkspace(payload: LegacyWorkspacePayload, respons
     if (task.status === "Completed") completedCountByProject.set(task.projectId, (completedCountByProject.get(task.projectId) ?? 0) + 1);
   }
 
-  const actualProjectById = new Map(data.projects.map((project) => [project.id, project]));
-  for (const expected of payload.projects) {
-    const actual = actualProjectById.get(expected.id);
+  payload.projects.forEach((expected, index) => {
+    const actual = data.projects[index];
+    if (actual) importedProjectIds.set(expected.id, actual.id);
     const total = taskCountByProject.get(expected.id) ?? 0;
     const completed = completedCountByProject.get(expected.id) ?? 0;
     const expectedProgress = total === 0 ? 0 : Math.round((completed / total) * 100);
     if (!actual || actual.name !== expected.name || actual.description !== expected.description || actual.status !== expected.status || actual.progress !== expectedProgress) {
       issues.push({ code: "project_readback_mismatch", field: expected.id, message: "Authoritative project fields or derived progress differ after import." });
     }
-  }
+  });
 
-  const actualTaskById = new Map(data.tasks.map((task) => [task.id, task]));
-  for (const expected of payload.tasks) {
-    const actual = actualTaskById.get(expected.id);
+  payload.tasks.forEach((expected, index) => {
+    const actual = data.tasks[index];
     const project = projectById.get(expected.projectId);
-    if (!actual || actual.projectId !== expected.projectId || actual.projectName !== project?.name || actual.title !== expected.title || actual.description !== expected.description || actual.status !== expected.status || actual.priority !== expected.priority || actual.dueDate !== expected.dueDate) {
+    if (!actual || actual.projectId !== importedProjectIds.get(expected.projectId) || actual.projectName !== project?.name || actual.title !== expected.title || actual.description !== expected.description || actual.status !== expected.status || actual.priority !== expected.priority || actual.dueDate !== expected.dueDate) {
       issues.push({ code: "task_readback_mismatch", field: expected.id, message: "Authoritative task fields, relationship, date, or derived project name differ after import." });
     }
-  }
+  });
   return issues;
 }

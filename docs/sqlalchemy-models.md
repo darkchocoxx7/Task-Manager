@@ -1,7 +1,7 @@
 # SQLAlchemy model metadata
 
-Phase 3 defines the ORM metadata only. It does not create tables and does not
-contain Alembic revisions.
+This document describes the current V4 ORM metadata. Alembic revisions remain
+the authoritative mechanism for creating and changing database objects.
 
 ## Ordering
 

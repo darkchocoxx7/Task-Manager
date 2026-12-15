@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID, uuid4
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -76,91 +78,31 @@ def _validate_relationships(payload: WorkspaceImportRequest) -> None:
         _import_validation_error(fields)
 
 
-def _project_rows(session: Session) -> list[tuple[object, ...]]:
-    return list(
-        session.execute(
-            select(
-                Project.id,
-                Project.name,
-                Project.description,
-                Project.status,
-                Project.sort_order,
-            ).order_by(Project.sort_order, Project.id)
-        ).tuples().all()
-    )
-
-
-def _task_rows(session: Session) -> list[tuple[object, ...]]:
-    return list(
-        session.execute(
-            select(
-                Task.id,
-                Task.project_id,
-                Task.title,
-                Task.description,
-                Task.status,
-                Task.priority,
-                Task.due_date,
-                Task.sort_order,
-            ).order_by(Task.sort_order, Task.id)
-        ).tuples().all()
-    )
-
-
-def _expected_project_rows(payload: WorkspaceImportRequest) -> list[tuple[object, ...]]:
-    return [
-        (
-            project.id,
-            project.name,
-            project.description,
-            PROJECT_STATUS_MAP[project.status.value],
-            index,
-        )
-        for index, project in enumerate(payload.projects)
-    ]
-
-
-def _expected_task_rows(payload: WorkspaceImportRequest) -> list[tuple[object, ...]]:
-    return [
-        (
-            task.id,
-            task.projectId,
-            task.title,
-            task.description,
-            TASK_STATUS_MAP[task.status.value],
-            TASK_PRIORITY_MAP[task.priority.value],
-            task.dueDate,
-            index,
-        )
-        for index, task in enumerate(payload.tasks)
-    ]
-
-
-def _matches_existing_workspace(session: Session, payload: WorkspaceImportRequest) -> bool:
-    return _project_rows(session) == _expected_project_rows(payload) and _task_rows(session) == _expected_task_rows(payload)
-
-
-def _insert_workspace(session: Session, payload: WorkspaceImportRequest) -> None:
+def _insert_workspace(session: Session, payload: WorkspaceImportRequest, owner_id: UUID) -> None:
+    project_id_map = {project.id: str(uuid4()) for project in payload.projects}
+    project_sort_start = (session.scalar(select(func.max(Project.sort_order))) or -1) + 1
+    task_sort_start = (session.scalar(select(func.max(Task.sort_order))) or -1) + 1
     projects = [
         Project(
-            id=project.id,
+            id=project_id_map[project.id],
+            owner_id=owner_id,
             name=project.name,
             description=project.description,
             status=PROJECT_STATUS_MAP[project.status.value],
-            sort_order=index,
+            sort_order=project_sort_start + index,
         )
         for index, project in enumerate(payload.projects)
     ]
     tasks = [
         Task(
-            id=task.id,
-            project_id=task.projectId,
+            id=str(uuid4()),
+            project_id=project_id_map[task.projectId],
             title=task.title,
             description=task.description,
             status=TASK_STATUS_MAP[task.status.value],
             priority=TASK_PRIORITY_MAP[task.priority.value],
             due_date=task.dueDate,
-            sort_order=index,
+            sort_order=task_sort_start + index,
         )
         for index, task in enumerate(payload.tasks)
     ]
@@ -170,30 +112,29 @@ def _insert_workspace(session: Session, payload: WorkspaceImportRequest) -> None
     session.flush()
 
 
-def import_workspace(session: Session, payload: WorkspaceImportRequest) -> WorkspaceImportResponse:
-    """Atomically import one validated V2 workspace or recognize an identical retry."""
+def import_workspace(
+    session: Session,
+    payload: WorkspaceImportRequest,
+    owner_id: UUID,
+) -> WorkspaceImportResponse:
+    """Atomically import a legacy workspace into one authenticated account."""
 
     _validate_relationships(payload)
 
     with session.begin():
         acquire_workspace_order_locks(session)
-        project_count = session.scalar(select(func.count(Project.id))) or 0
-        task_count = session.scalar(select(func.count(Task.id))) or 0
+        project_count = session.scalar(
+            select(func.count(Project.id)).where(Project.owner_id == owner_id)
+        ) or 0
 
-        if project_count or task_count:
-            if _matches_existing_workspace(session, payload):
-                return WorkspaceImportResponse(
-                    result="already_imported",
-                    project_count=len(payload.projects),
-                    task_count=len(payload.tasks),
-                )
+        if project_count:
             raise ApiError(
                 409,
                 "WORKSPACE_IMPORT_CONFLICT",
-                "The database already contains a different workspace.",
+                "The account workspace is not empty.",
             )
 
-        _insert_workspace(session, payload)
+        _insert_workspace(session, payload, owner_id)
         return WorkspaceImportResponse(
             result="imported",
             project_count=len(payload.projects),
