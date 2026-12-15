@@ -3,8 +3,8 @@
 ## Project architecture
 
 - `app/` contains the FastAPI backend. Keep backend business logic small and
-  explicit; health, project/task, and workspace import APIs are under review
-  for the current Version 3 release.
+  explicit; health, authentication, ownership-scoped project/task, and
+  workspace import APIs are part of the current Version 4 release.
 - `frontend/src/app/` contains Next.js routes and the shared workspace layout.
 - `frontend/src/components/` contains reusable UI primitives, shell, modal,
   form controls, and notifications.
@@ -60,10 +60,11 @@ visual or end-to-end check that was not performed.
   secrets in localStorage or `NEXT_PUBLIC_*` variables.
 - Keep demo localStorage data separate from future server persistence; never
   upload local demo data automatically.
-- Do not add authentication, authorization, user accounts, or production
-  deployment work before the Version 4 roadmap step requests them.
-- The Version 3 API is unauthenticated and local-development-only. Do not
-  expose it publicly or claim user isolation.
+- Authentication and authorization are now implemented for Version 4. Keep
+  FastAPI as the authoritative security boundary and do not add unrelated
+  identity features or production deployment work.
+- The Version 4 API and frontend remain local-development-only. Do not expose
+  them publicly or claim unrestricted production readiness.
 - Preserve explicit CORS origins and avoid wildcard or unnecessary credentialed
   cross-origin requests.
 - Do not commit, push, tag, reset, or rewrite Git history without explicit

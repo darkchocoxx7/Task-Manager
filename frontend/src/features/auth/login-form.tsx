@@ -15,7 +15,7 @@ function EyeIcon({ hidden = false }: { hidden?: boolean }) {
 }
 
 export function LoginForm() {
-  const { credentials, errors, submitError, isSubmitting, isHydrated, update, submit } = useLoginForm();
+  const { credentials, errors, submitError, isSubmitting, update, submit } = useLoginForm();
   const [showPassword, setShowPassword] = useState(false);
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -24,19 +24,16 @@ export function LoginForm() {
   }
 
   return (
-    <form method="dialog" className="mt-8 space-y-5" onSubmit={handleSubmit} noValidate>
-      <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm leading-5 text-amber-800" role="status">
-        Authentication is unavailable. Do not enter real credentials; this form does not send or store them.
-      </p>
+    <form method="post" className="mt-8 space-y-5" onSubmit={handleSubmit} noValidate>
       <Input
-        label="Email or username"
-        name="identifier"
-        type="text"
-        autoComplete="username"
+        label="Email"
+        name="email"
+        type="email"
+        autoComplete="email"
         placeholder="you@example.com"
-        value={credentials.identifier}
-        onChange={(event) => update("identifier", event.target.value)}
-        error={errors.identifier}
+        value={credentials.email}
+        onChange={(event) => update("email", event.target.value)}
+        error={errors.email}
       />
       <Input
         label="Password"
@@ -59,7 +56,7 @@ export function LoginForm() {
         )}
       />
       {submitError && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm leading-5 text-amber-800">{submitError}</div>}
-      <Button type="submit" loading={isSubmitting} disabled={!isHydrated} className="w-full">Sign in</Button>
+      <Button type="submit" loading={isSubmitting} loadingLabel="Signing in..." className="w-full">Sign in</Button>
     </form>
   );
 }

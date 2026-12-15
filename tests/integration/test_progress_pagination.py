@@ -106,12 +106,14 @@ def test_ordering_is_deterministic_and_task_order_is_workspace_global(
 def test_matching_sort_orders_use_id_tie_breaker(
     client: TestClient,
     db_session,
+    test_user_id,
 ) -> None:
     from app.models import Project
 
     projects = [
         Project(
             id=f"tie-project-{index}",
+            owner_id=test_user_id,
             name=f"Tie project {index}",
             description="A valid project description.",
             status="planning",
@@ -148,5 +150,7 @@ def test_project_listing_uses_aggregate_queries_without_task_n_plus_one(
     finally:
         event.remove(test_engine, "before_cursor_execute", before_cursor_execute)
     assert response.status_code == 200
-    assert len(statements) == 2
+    # One bounded authentication lookup precedes the two aggregate workspace
+    # queries; project listing itself remains free of task N+1 queries.
+    assert len(statements) == 3
     assert all("SELECT" in statement.upper() for statement in statements)

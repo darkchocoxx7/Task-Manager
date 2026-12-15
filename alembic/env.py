@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -8,6 +9,7 @@ from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.dialects import postgresql
 
 from app.core.config import get_settings
+from app.core.database_target import DatabaseTarget, verify_migration_connection
 from app.db.base import Base
 from app.models import Project, Task  # noqa: F401 - register model metadata
 
@@ -42,6 +44,23 @@ def _protect_existing_version_table(connection: Connection) -> None:
     ).scalar()
     if exists:
         connection.exec_driver_sql(_protect_version_table_sql())
+
+
+def _expected_migration_target() -> DatabaseTarget:
+    expected_database = os.getenv("MIGRATION_EXPECTED_DATABASE")
+    expected_role = os.getenv("MIGRATION_EXPECTED_ROLE")
+    expected_revision = os.getenv("MIGRATION_EXPECTED_REVISION")
+    if not expected_database or not expected_role or not expected_revision:
+        raise RuntimeError(
+            "MIGRATION_EXPECTED_DATABASE, MIGRATION_EXPECTED_ROLE, and "
+            "MIGRATION_EXPECTED_REVISION are required for every online migration."
+        )
+    return DatabaseTarget(
+        database=expected_database,
+        role=expected_role,
+        revision=expected_revision,
+        isolated_rehearsal=os.getenv("MIGRATION_TARGET_MODE") == "isolated_rehearsal",
+    )
 
 
 def include_object(object_, name, type_, reflected, compare_to):
@@ -84,12 +103,9 @@ def configure_context(connection: Connection | None = None, url: str | None = No
 
 
 def run_migrations_offline() -> None:
-    settings = get_settings()
-    configure_context(url=settings.database_migration_url)
-
-    with context.begin_transaction():
-        context.run_migrations()
-        context.execute(_protect_version_table_sql() + ";")
+    raise RuntimeError(
+        "Offline migrations are disabled because the database target cannot be verified."
+    )
 
 
 def run_migrations_online() -> None:
@@ -103,6 +119,18 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        settings = get_settings()
+        configured_url = make_url(settings.database_migration_url)
+        target = _expected_migration_target()
+        if configured_url.database != target.database or configured_url.username != target.role:
+            raise RuntimeError(
+                "Configured migration URL does not match the explicitly expected target."
+            )
+        verify_migration_connection(connection, target)
+        # The identity and revision SELECTs above trigger SQLAlchemy autobegin.
+        # End that read-only verification transaction before Alembic opens the
+        # transaction that must commit the migration.
+        connection.rollback()
         configure_context(connection=connection)
 
         with context.begin_transaction():

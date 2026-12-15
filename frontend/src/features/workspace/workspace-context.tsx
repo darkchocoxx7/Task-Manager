@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api-client";
+import { useAuth } from "@/features/auth/auth-context";
 import { apiWorkspaceRepository } from "./workspace-api-repository";
 import {
   fingerprintLegacyWorkspace,
@@ -36,6 +37,7 @@ type MigrationContextValue = {
   open: () => void;
   dismiss: () => void;
   importWorkspace: () => Promise<void>;
+  verifyImport: () => Promise<void>;
 };
 
 type WorkspaceContextValue = {
@@ -80,6 +82,15 @@ function migrationStateForInspection(inspection: LegacyWorkspaceInspection): Mig
 }
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+  const { user, sessionGeneration } = useAuth();
+  const workspaceKey = `${user?.id ?? "anonymous"}:${sessionGeneration}`;
+  return <WorkspaceAccountProvider key={workspaceKey} accountId={user?.id ?? null}>{children}</WorkspaceAccountProvider>;
+}
+
+function WorkspaceAccountProvider({ children, accountId }: { children: React.ReactNode; accountId: string | null }) {
+  const { handleSessionExpired } = useAuth();
+  const accountGenerationRef = useRef(0);
+  const accountIdRef = useRef(accountId);
   const [data, setData] = useState<WorkspaceData>(emptyWorkspace);
   const dataRef = useRef(data);
   const [loadState, setLoadState] = useState<WorkspaceLoadState>("loading");
@@ -102,6 +113,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [migrationPanelOpen, setMigrationPanelOpen] = useState(false);
 
   const loadWorkspace = useCallback(async (initial: boolean): Promise<WorkspaceData | null> => {
+    if (!accountId) return null;
+    const accountGeneration = accountGenerationRef.current;
     const requestId = ++requestIdRef.current;
     activeControllerRef.current?.abort();
     const controller = new AbortController();
@@ -111,7 +124,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
     try {
       const nextData = await apiWorkspaceRepository.loadWorkspace({ signal: controller.signal });
-      if (requestId !== requestIdRef.current) return null;
+      if (requestId !== requestIdRef.current || accountGeneration !== accountGenerationRef.current || accountIdRef.current !== accountId) return null;
       dataRef.current = nextData;
       setData(nextData);
       setLoadState("ready");
@@ -120,19 +133,23 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       hasLoadedRef.current = true;
       return nextData;
     } catch (error) {
-      if (requestId !== requestIdRef.current || controller.signal.aborted) return null;
+      if (requestId !== requestIdRef.current || accountGeneration !== accountGenerationRef.current || controller.signal.aborted) return null;
+      if (error instanceof ApiError && error.code === "AUTHENTICATION_REQUIRED") {
+        handleSessionExpired();
+        return null;
+      }
       const message = messageForError(error);
       if (initial && !hasLoadedRef.current) setLoadError(message);
       else setRefreshError(message);
       if (initial && !hasLoadedRef.current) setLoadState("error");
       return null;
     } finally {
-      if (requestId === requestIdRef.current) {
+      if (requestId === requestIdRef.current && accountGeneration === accountGenerationRef.current) {
         setIsRefreshing(false);
         activeControllerRef.current = null;
       }
     }
-  }, []);
+  }, [accountId, handleSessionExpired]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void loadWorkspace(true); }, 0);
@@ -144,6 +161,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [loadWorkspace]);
 
   useEffect(() => {
+    if (!accountId || loadState !== "ready") return;
     let active = true;
     const storage = getBrowserStorage();
     const inspect = async () => {
@@ -155,10 +173,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (!active) return;
       setMigrationInspection(inspection);
       setMigrationIssues(inspection.issues);
-      if (inspection.kind === "ready" && inspection.fingerprint && readMigrationMarker(storage)?.fingerprint === inspection.fingerprint) {
+      if (inspection.kind === "ready" && inspection.fingerprint && readMigrationMarker(storage, accountId)?.fingerprint === inspection.fingerprint) {
         setMigrationState("verified");
         setMigrationMessage("This legacy workspace was previously imported and verified. The original browser data remains available as a backup.");
-      } else if (getMigrationDismissed(storage) && inspection.kind !== "unavailable") {
+      } else if (getMigrationDismissed(storage, accountId) && inspection.kind !== "unavailable") {
         setMigrationState("deferred");
         setMigrationMessage("The legacy workspace migration is deferred. You can review it from the workspace navigation.");
       } else {
@@ -168,7 +186,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     };
     void inspect();
     return () => { active = false; };
-  }, []);
+  }, [accountId, loadState]);
 
   const retry = useCallback(() => {
     void loadWorkspace(true);
@@ -191,13 +209,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (!refreshed) setRefreshError("The change was saved, but the workspace refresh failed. Retry loading to confirm it.");
       return result;
     } catch (error) {
+      if (error instanceof ApiError && error.code === "AUTHENTICATION_REQUIRED") handleSessionExpired();
       setMutationError(messageForError(error));
       throw error;
     } finally {
       pendingMutationRef.current = null;
       setPendingMutation(null);
     }
-  }, [loadWorkspace]);
+  }, [handleSessionExpired, loadWorkspace]);
 
   const createProject = useCallback((draft: ProjectDraft) => runMutation("create-project", () => apiWorkspaceRepository.createProject(draft)), [runMutation]);
   const updateProject = useCallback((id: string, draft: ProjectDraft) => runMutation("update-project", () => apiWorkspaceRepository.updateProject(id, draft)), [runMutation]);
@@ -208,21 +227,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const openMigration = useCallback(() => {
     setMigrationPanelOpen(true);
-    if (migrationInspection && ["deferred", "failed", "conflict", "ambiguous"].includes(migrationState)) {
+    if (migrationInspection && ["deferred", "failed", "conflict"].includes(migrationState)) {
       setMigrationState(migrationStateForInspection(migrationInspection));
       setMigrationMessage(migrationInspection.issues[0] ? migrationMessageForIssue(migrationInspection.issues[0]) : "");
     }
-    setMigrationDismissed(getBrowserStorage(), false);
-  }, [migrationInspection, migrationState]);
+    if (accountId) setMigrationDismissed(getBrowserStorage(), accountId, false);
+  }, [accountId, migrationInspection, migrationState]);
 
   const dismissMigration = useCallback(() => {
     setMigrationPanelOpen(false);
     if (!["importing", "verifying", "verified"].includes(migrationState)) {
       setMigrationState("deferred");
       setMigrationMessage("The legacy workspace migration is deferred. You can review it from the workspace navigation.");
-      setMigrationDismissed(getBrowserStorage(), true);
+      if (accountId) setMigrationDismissed(getBrowserStorage(), accountId, true);
     }
-  }, [migrationState]);
+  }, [accountId, migrationState]);
 
   const importWorkspace = useCallback(async () => {
     if (migrationBusyRef.current || !migrationInspection?.payload || migrationState !== "ready") return;
@@ -274,12 +293,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setMigrationMessage("The database response did not match the original workspace, so migration is not marked verified.");
         return;
       }
-      const marker = writeMigrationMarker(storage, current.fingerprint);
+      const marker = writeMigrationMarker(storage, accountId ?? "", current.fingerprint);
       if (!marker.ok && marker.warning) setMigrationMarkerWarning(marker.warning);
       setMigrationState("verified");
-      setMigrationMessage(response.result === "already_imported" ? "The existing database workspace matches the original data and was verified without duplication." : "The workspace was imported and the complete database readback was verified.");
+      setMigrationMessage("The workspace was imported and the complete database readback was verified.");
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.code === "AUTHENTICATION_REQUIRED") {
+        handleSessionExpired();
+      } else if (error instanceof ApiError && error.status === 409) {
         setMigrationState("conflict");
         setMigrationMessage("The database already contains a different workspace. Nothing was overwritten or merged.");
       } else if (error instanceof ApiError && error.status === 413) {
@@ -289,14 +310,45 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setMigrationIssues(error.fields?.map((field) => ({ code: field.code, field: field.field, message: field.message })) ?? []);
         setMigrationState("failed");
         setMigrationMessage("The backend rejected the legacy workspace validation. The original browser data remains unchanged.");
-      } else {
+      } else if (error instanceof ApiError && error.status === 403) {
+        setMigrationState("failed");
+        setMigrationMessage("The import was rejected by the request security policy. The original browser data remains unchanged.");
+      } else if (error instanceof ApiError && ["NETWORK_ERROR", "TIMEOUT", "CANCELLED"].includes(error.code)) {
         setMigrationState("ambiguous");
-        setMigrationMessage("The import outcome is uncertain because the connection failed. It may have committed; retrying with the same original data is safe because identical imports are recognized.");
+        setMigrationMessage("The import outcome is uncertain because the connection failed. It may have committed. Check the current workspace before deciding what to do next; the original browser backup remains unchanged.");
+      } else {
+        setMigrationState("failed");
+        setMigrationMessage(messageForError(error));
       }
     } finally {
       migrationBusyRef.current = false;
     }
-  }, [loadWorkspace, migrationInspection, migrationState]);
+  }, [accountId, handleSessionExpired, loadWorkspace, migrationInspection, migrationState]);
+
+  const verifyImport = useCallback(async () => {
+    if (!accountId || !migrationInspection?.payload || !migrationInspection.fingerprint || !migrationImportResult) return;
+    setMigrationState("verifying");
+    setMigrationMessage("Reading the current database workspace to determine whether the import committed.");
+    const readback = await loadWorkspace(false);
+    if (!readback) {
+      setMigrationState("ambiguous");
+      setMigrationMessage("The current workspace could not be read. Do not resubmit the import while its outcome is uncertain.");
+      return;
+    }
+    const verificationResponse = migrationImportResult ?? { result: "imported" as const, project_count: migrationInspection.payload.projects.length, task_count: migrationInspection.payload.tasks.length };
+    const issues = verifyImportedWorkspace(migrationInspection.payload, verificationResponse, readback);
+    if (issues.length > 0) {
+      setMigrationIssues(issues);
+      setMigrationState("ambiguous");
+      setMigrationMessage("The current database workspace does not match the legacy backup. No automatic merge or retry was performed.");
+      return;
+    }
+    const marker = writeMigrationMarker(getBrowserStorage(), accountId, migrationInspection.fingerprint);
+    if (!marker.ok && marker.warning) setMigrationMarkerWarning(marker.warning);
+    if (!migrationImportResult) setMigrationImportResult(verificationResponse);
+    setMigrationState("verified");
+    setMigrationMessage("The existing database workspace matches the original data and was verified without another import.");
+  }, [accountId, loadWorkspace, migrationImportResult, migrationInspection]);
 
   const migrationValue = useMemo<MigrationContextValue>(() => ({
     state: migrationState,
@@ -310,7 +362,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     open: openMigration,
     dismiss: dismissMigration,
     importWorkspace,
-  }), [dismissMigration, importWorkspace, migrationImportResult, migrationInspection, migrationIssues, migrationMarkerWarning, migrationMessage, migrationPanelOpen, migrationState, openMigration]);
+    verifyImport,
+  }), [dismissMigration, importWorkspace, migrationImportResult, migrationInspection, migrationIssues, migrationMarkerWarning, migrationMessage, migrationPanelOpen, migrationState, openMigration, verifyImport]);
 
   const value = useMemo<WorkspaceContextValue>(() => ({
     data,

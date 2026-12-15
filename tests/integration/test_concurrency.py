@@ -15,7 +15,7 @@ from app.services.tasks import create_task
 pytestmark = [pytest.mark.integration, pytest.mark.concurrency]
 
 
-def test_concurrent_project_order_allocation_uses_distinct_values(session_factory) -> None:
+def test_concurrent_project_order_allocation_uses_distinct_values(session_factory, test_user_id) -> None:
     def create(index: int) -> int:
         with session_factory() as session:
             project = create_project(
@@ -25,6 +25,7 @@ def test_concurrent_project_order_allocation_uses_distinct_values(session_factor
                     description="A concurrent project description.",
                     status="planning",
                 ),
+                test_user_id,
             )
             return project.sort_order
 
@@ -33,12 +34,12 @@ def test_concurrent_project_order_allocation_uses_distinct_values(session_factor
     assert len(set(orders)) == 6
 
 
-def test_concurrent_task_order_allocation_is_workspace_global(session_factory) -> None:
+def test_concurrent_task_order_allocation_is_workspace_global(session_factory, test_user_id) -> None:
     from app.models import Project
 
     with session_factory() as session:
-        first = Project(name="First concurrent", description="A concurrent project description.", status="planning", sort_order=0)
-        second = Project(name="Second concurrent", description="A concurrent project description.", status="planning", sort_order=1)
+        first = Project(owner_id=test_user_id, name="First concurrent", description="A concurrent project description.", status="planning", sort_order=0)
+        second = Project(owner_id=test_user_id, name="Second concurrent", description="A concurrent project description.", status="planning", sort_order=1)
         session.add_all([first, second])
         session.commit()
         first_id, second_id = first.id, second.id
@@ -56,6 +57,7 @@ def test_concurrent_task_order_allocation_is_workspace_global(session_factory) -
                     priority="medium",
                     due_date="2024-02-29",
                 ),
+                test_user_id,
             )
             return task.sort_order
 

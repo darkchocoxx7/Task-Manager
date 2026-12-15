@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -8,12 +10,18 @@ from app.schemas.tasks import TaskCreate, TaskResponse, TaskUpdate
 from app.services.ordering import TASK_ORDER_LOCK_KEY, acquire_order_lock, allocate_next_sort_order
 
 
-def _task_statement(task_id: str | None = None, project_id: str | None = None):
+def _task_statement(
+    task_id: str | None = None,
+    project_id: str | None = None,
+    owner_id: UUID | None = None,
+):
     statement = select(Task, Project.name).join(Project, Project.id == Task.project_id)
     if task_id is not None:
         statement = statement.where(Task.id == task_id)
     if project_id is not None:
         statement = statement.where(Task.project_id == project_id)
+    if owner_id is not None:
+        statement = statement.where(Project.owner_id == owner_id)
     return statement
 
 
@@ -33,14 +41,26 @@ def _task_response(task: Task, project_name: str) -> TaskResponse:
     )
 
 
-def list_project_tasks(session: Session, project_id: str, limit: int, offset: int) -> CollectionResponse[TaskResponse]:
-    project_exists = session.scalar(select(Project.id).where(Project.id == project_id))
+def list_project_tasks(
+    session: Session,
+    project_id: str,
+    owner_id: UUID,
+    limit: int,
+    offset: int,
+) -> CollectionResponse[TaskResponse]:
+    project_exists = session.scalar(
+        select(Project.id).where(Project.id == project_id, Project.owner_id == owner_id)
+    )
     if project_exists is None:
         raise ResourceNotFoundError("project")
 
-    total = session.scalar(select(func.count(Task.id)).where(Task.project_id == project_id)) or 0
+    total = session.scalar(
+        select(func.count(Task.id))
+        .join(Project, Project.id == Task.project_id)
+        .where(Task.project_id == project_id, Project.owner_id == owner_id)
+    ) or 0
     rows = session.execute(
-        _task_statement(project_id=project_id)
+        _task_statement(project_id=project_id, owner_id=owner_id)
         .order_by(Task.sort_order, Task.id)
         .limit(limit)
         .offset(offset)
@@ -49,17 +69,19 @@ def list_project_tasks(session: Session, project_id: str, limit: int, offset: in
     return CollectionResponse[TaskResponse](items=items, total=int(total), limit=limit, offset=offset)
 
 
-def get_task(session: Session, task_id: str) -> TaskResponse:
-    row = session.execute(_task_statement(task_id=task_id)).one_or_none()
+def get_task(session: Session, task_id: str, owner_id: UUID) -> TaskResponse:
+    row = session.execute(_task_statement(task_id=task_id, owner_id=owner_id)).one_or_none()
     if row is None:
         raise ResourceNotFoundError("task")
     task, project_name = row
     return _task_response(task, project_name)
 
 
-def create_task(session: Session, project_id: str, payload: TaskCreate) -> TaskResponse:
+def create_task(session: Session, project_id: str, payload: TaskCreate, owner_id: UUID) -> TaskResponse:
     with session.begin():
-        project_exists = session.scalar(select(Project.id).where(Project.id == project_id))
+        project_exists = session.scalar(
+            select(Project.id).where(Project.id == project_id, Project.owner_id == owner_id)
+        )
         if project_exists is None:
             raise ResourceNotFoundError("project")
 
@@ -75,17 +97,27 @@ def create_task(session: Session, project_id: str, payload: TaskCreate) -> TaskR
         session.add(task)
         session.flush()
         session.refresh(task)
-        row = session.execute(_task_statement(task_id=task.id)).one()
+        row = session.execute(_task_statement(task_id=task.id, owner_id=owner_id)).one()
         return _task_response(row[0], row[1])
 
 
-def update_task(session: Session, task_id: str, payload: TaskUpdate) -> TaskResponse:
+def update_task(
+    session: Session,
+    task_id: str,
+    payload: TaskUpdate,
+    owner_id: UUID,
+) -> TaskResponse:
     if not payload.model_fields_set:
         raise ApiError(422, "EMPTY_UPDATE", "At least one task field is required.")
 
     with session.begin():
         acquire_order_lock(session, TASK_ORDER_LOCK_KEY)
-        task = session.get(Task, task_id)
+        task = session.scalar(
+            select(Task)
+            .join(Project, Project.id == Task.project_id)
+            .where(Task.id == task_id, Project.owner_id == owner_id)
+            .with_for_update()
+        )
         if task is None:
             raise ResourceNotFoundError("task")
 
@@ -102,14 +134,19 @@ def update_task(session: Session, task_id: str, payload: TaskUpdate) -> TaskResp
 
         session.flush()
         session.refresh(task)
-        row = session.execute(_task_statement(task_id=task.id)).one()
+        row = session.execute(_task_statement(task_id=task.id, owner_id=owner_id)).one()
         return _task_response(row[0], row[1])
 
 
-def delete_task(session: Session, task_id: str) -> None:
+def delete_task(session: Session, task_id: str, owner_id: UUID) -> None:
     with session.begin():
         acquire_order_lock(session, TASK_ORDER_LOCK_KEY)
-        task = session.get(Task, task_id)
+        task = session.scalar(
+            select(Task)
+            .join(Project, Project.id == Task.project_id)
+            .where(Task.id == task_id, Project.owner_id == owner_id)
+            .with_for_update()
+        )
         if task is None:
             raise ResourceNotFoundError("task")
         session.delete(task)

@@ -60,7 +60,7 @@ def legacy_workspace() -> dict:
     }
 
 
-def test_successful_import_preserves_ids_order_and_maps_values(client: TestClient) -> None:
+def test_successful_import_remaps_ids_preserves_order_and_maps_values(client: TestClient) -> None:
     payload = legacy_workspace()
     response = client.post("/api/v1/workspace/import", json=payload)
     assert response.status_code == 201
@@ -71,23 +71,27 @@ def test_successful_import_preserves_ids_order_and_maps_values(client: TestClien
     }
 
     projects = client.get("/api/v1/projects?limit=100").json()["items"]
-    assert [project["id"] for project in projects] == ["legacy-project-a", "legacy-project-b"]
+    assert len({project["id"] for project in projects}) == 2
+    assert all(project["id"] not in {"legacy-project-a", "legacy-project-b"} for project in projects)
     assert [project["sort_order"] for project in projects] == [0, 1]
     assert projects[0]["status"] == "on_track"
     assert projects[1]["status"] == "at_risk"
     assert projects[0]["progress"] == 100
     assert projects[1]["progress"] == 0
 
-    tasks = client.get("/api/v1/projects/legacy-project-a/tasks?limit=100").json()["items"]
-    assert tasks[0]["id"] == "legacy-task-a"
+    alpha_id = next(project["id"] for project in projects if project["name"] == "Legacy Alpha")
+    beta_id = next(project["id"] for project in projects if project["name"] == "Legacy Beta")
+    tasks = client.get(f"/api/v1/projects/{alpha_id}/tasks?limit=100").json()["items"]
+    assert tasks[0]["id"] != "legacy-task-a"
+    assert tasks[0]["project_id"] == alpha_id
     assert tasks[0]["sort_order"] == 0
     assert tasks[0]["status"] == "completed"
     assert tasks[0]["priority"] == "high"
     assert tasks[0]["due_date"] == "2020-02-29"
     assert tasks[0]["project_name"] == "Legacy Alpha"
 
-    beta_tasks = client.get("/api/v1/projects/legacy-project-b/tasks?limit=100").json()["items"]
-    assert beta_tasks[0]["id"] == "legacy-task-b"
+    beta_tasks = client.get(f"/api/v1/projects/{beta_id}/tasks?limit=100").json()["items"]
+    assert beta_tasks[0]["id"] != "legacy-task-b"
     assert beta_tasks[0]["sort_order"] == 1
     assert beta_tasks[0]["status"] == "todo"
     assert beta_tasks[0]["priority"] == "low"
@@ -111,12 +115,14 @@ def test_stale_derived_values_are_ignored_and_ordinary_crud_remains_usable(
     payload["tasks"][0]["projectName"] = "Wrong name"
     assert client.post("/api/v1/workspace/import", json=payload).status_code == 201
 
-    response = client.patch("/api/v1/projects/legacy-project-a", json={"name": "Renamed after import"})
+    project_id = client.get("/api/v1/projects").json()["items"][0]["id"]
+    response = client.patch(f"/api/v1/projects/{project_id}", json={"name": "Renamed after import"})
     assert response.status_code == 200
-    task = client.get("/api/v1/tasks/legacy-task-a").json()
+    task_id = client.get(f"/api/v1/projects/{project_id}/tasks").json()["items"][0]["id"]
+    task = client.get(f"/api/v1/tasks/{task_id}").json()
     assert task["project_name"] == "Renamed after import"
     assert client.post(
-        "/api/v1/projects/legacy-project-a/tasks",
+        f"/api/v1/projects/{project_id}/tasks",
         json={
             "title": "Post-import task",
             "description": "Created through the ordinary API.",
@@ -127,25 +133,13 @@ def test_stale_derived_values_are_ignored_and_ordinary_crud_remains_usable(
     ).status_code == 201
 
 
-def test_identical_retry_is_safe_and_does_not_change_timestamps(client: TestClient) -> None:
+def test_nonempty_workspace_rejects_a_second_import(client: TestClient) -> None:
     payload = legacy_workspace()
     assert client.post("/api/v1/workspace/import", json=payload).status_code == 201
-    before_project = client.get("/api/v1/projects/legacy-project-a").json()
-    before_task = client.get("/api/v1/tasks/legacy-task-a").json()
 
     response = client.post("/api/v1/workspace/import", json=payload)
-    assert response.status_code == 200
-    assert response.json() == {
-        "result": "already_imported",
-        "project_count": 2,
-        "task_count": 2,
-    }
-    after_project = client.get("/api/v1/projects/legacy-project-a").json()
-    after_task = client.get("/api/v1/tasks/legacy-task-a").json()
-    assert after_project["created_at"] == before_project["created_at"]
-    assert after_project["updated_at"] == before_project["updated_at"]
-    assert after_task["created_at"] == before_task["created_at"]
-    assert after_task["updated_at"] == before_task["updated_at"]
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "WORKSPACE_IMPORT_CONFLICT"
 
 
 def test_modified_or_nonempty_workspace_is_rejected(client: TestClient) -> None:
@@ -255,7 +249,7 @@ def test_import_is_atomic_when_insertion_fails(client: TestClient, test_engine) 
         assert session.scalar(select(Task.id)) is None
 
 
-def test_concurrent_identical_imports_are_one_import_and_one_retry(session_factory) -> None:
+def test_concurrent_identical_imports_are_one_import_and_one_conflict(session_factory, test_user_id) -> None:
     from app.services.workspace import import_workspace
     from app.schemas.workspace import WorkspaceImportRequest
 
@@ -265,14 +259,23 @@ def test_concurrent_identical_imports_are_one_import_and_one_retry(session_facto
     def run_import() -> str:
         with session_factory() as session:
             barrier.wait(timeout=3)
-            return import_workspace(session, payload).result
+            try:
+                return import_workspace(session, payload, test_user_id).result
+            except Exception as exc:
+                if getattr(exc, "code", None) == "WORKSPACE_IMPORT_CONFLICT":
+                    return "WORKSPACE_IMPORT_CONFLICT"
+                raise
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         results = sorted(executor.map(lambda _: run_import(), range(2)))
-    assert results == ["already_imported", "imported"]
+    assert results == ["WORKSPACE_IMPORT_CONFLICT", "imported"]
 
 
-def test_import_competes_with_ordinary_creation_without_partial_records(session_factory, test_engine) -> None:
+def test_import_competes_with_ordinary_creation_without_partial_records(
+    session_factory,
+    test_engine,
+    test_user_id,
+) -> None:
     from app.schemas.projects import ProjectCreate
     from app.services.projects import create_project
     from app.services.workspace import import_workspace
@@ -285,7 +288,7 @@ def test_import_competes_with_ordinary_creation_without_partial_records(session_
         with session_factory() as session:
             barrier.wait(timeout=3)
             try:
-                return import_workspace(session, payload).result
+                return import_workspace(session, payload, test_user_id).result
             except Exception as exc:
                 if getattr(exc, "code", None) == "WORKSPACE_IMPORT_CONFLICT":
                     return "WORKSPACE_IMPORT_CONFLICT"
@@ -301,11 +304,12 @@ def test_import_competes_with_ordinary_creation_without_partial_records(session_
                     description="Created while import competes.",
                     status="planning",
                 ),
+                test_user_id,
             ).id
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         results = list(executor.map(lambda fn: fn(), (run_import, run_create)))
-    assert results[0] in {"imported", "already_imported", "WORKSPACE_IMPORT_CONFLICT"}
+    assert results[0] in {"imported", "WORKSPACE_IMPORT_CONFLICT"}
     with Session(test_engine) as session:
         project_count = session.scalar(select(Project.id).limit(1))
         assert project_count is not None

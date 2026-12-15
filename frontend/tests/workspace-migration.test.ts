@@ -128,6 +128,17 @@ test("completion marker is versioned and changes with the legacy payload", async
   assert.notEqual(await fingerprintLegacyWorkspace({ ...validPayload, projects: [{ ...validPayload.projects[0], name: "Changed" }, validPayload.projects[1]] }), fingerprint);
 });
 
+test("migration markers are isolated per authenticated account", async () => {
+  const storage = new MemoryStorage();
+  const fingerprint = await fingerprintLegacyWorkspace(validPayload);
+  assert.equal(writeMigrationMarker(storage as unknown as Storage, "account-a", fingerprint).ok, true);
+  assert.equal(readMigrationMarker(storage as unknown as Storage, "account-a")?.fingerprint, fingerprint);
+  assert.equal(readMigrationMarker(storage as unknown as Storage, "account-b"), null);
+  setMigrationDismissed(storage as unknown as Storage, "account-a", true);
+  assert.equal(getMigrationDismissed(storage as unknown as Storage, "account-a"), true);
+  assert.equal(getMigrationDismissed(storage as unknown as Storage, "account-b"), false);
+});
+
 test("dismissal is separate session state and can be reopened", () => {
   const storage = new MemoryStorage();
   assert.equal(getMigrationDismissed(storage as unknown as Storage), false);
@@ -141,15 +152,15 @@ test("readback verification checks authoritative fields, ordering, relationships
   const response = { result: "imported" as const, project_count: 2, task_count: 2 };
   const data = {
     projects: [
-      { id: "project-one", name: "Project One", description: "A valid project description.", progress: 100, status: "Planning" as const },
-      { id: "project-two", name: "Project Two", description: "Another valid project description.", progress: 0, status: "On track" as const },
+      { id: "server-project-one", name: "Project One", description: "A valid project description.", progress: 100, status: "Planning" as const },
+      { id: "server-project-two", name: "Project Two", description: "Another valid project description.", progress: 0, status: "On track" as const },
     ],
     tasks: [
-      { id: "task-one", title: "First task", description: "A valid task description.", projectId: "project-one", projectName: "Project One", priority: "High" as const, status: "Completed" as const, dueDate: "2024-02-29" },
-      { id: "task-two", title: "Second task", description: "Another valid task description.", projectId: "project-two", projectName: "Project Two", priority: "Low" as const, status: "Todo" as const, dueDate: "2030-01-15" },
+      { id: "server-task-one", title: "First task", description: "A valid task description.", projectId: "server-project-one", projectName: "Project One", priority: "High" as const, status: "Completed" as const, dueDate: "2024-02-29" },
+      { id: "server-task-two", title: "Second task", description: "Another valid task description.", projectId: "server-project-two", projectName: "Project Two", priority: "Low" as const, status: "Todo" as const, dueDate: "2030-01-15" },
     ],
   };
   assert.deepEqual(verifyImportedWorkspace(validPayload, response, data), []);
-  const mismatched = { ...data, projects: data.projects.map((project) => project.id === "project-one" ? { ...project, name: "Wrong" } : project) };
+  const mismatched = { ...data, projects: data.projects.map((project, index) => index === 0 ? { ...project, name: "Wrong" } : project) };
   assert.ok(verifyImportedWorkspace(validPayload, response, mismatched).some((issue) => issue.code === "project_readback_mismatch"));
 });

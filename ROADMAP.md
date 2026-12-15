@@ -27,15 +27,18 @@
 - Deferred: large-payload optimization, import benchmarking, and scalable
   aggregate workspace loading
 
-## V4 - Secure authentication and authorization - next
+## V4 - Secure authentication and authorization - complete
 
-- Secure authentication and authorization
+- Argon2id email/password authentication with development-only registration
+- PostgreSQL-backed opaque-token sessions, revocation, expiry, and cleanup
+- Session-bound HMAC CSRF protection and explicit trusted-origin CORS
 - Protected routes and ownership-aware project/task access
-- User-specific data isolation
-- Authenticated frontend API integration
-- Authentication and authorization tests
+- User-specific data isolation and authenticated workspace import
+- Explicit V3 designated-owner migration with backup and target safeguards
+- Authenticated frontend API integration and account-state isolation
+- Backend and frontend authentication, authorization, and migration tests
 
-## V5 - Production readiness
+## V5 - Production readiness - future
 
 - Comprehensive production hardening
 - Browser end-to-end testing expansion

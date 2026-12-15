@@ -10,12 +10,14 @@ class ApiError(Exception):
         code: str,
         message: str,
         fields: list[dict[str, Any]] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
         self.fields = fields
+        self.headers = headers
 
 
 class ResourceNotFoundError(ApiError):
